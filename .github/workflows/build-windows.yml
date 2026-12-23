@@ -9,7 +9,7 @@ permissions:
 jobs:
   build:
     runs-on: windows-latest
-    timeout-minutes: 35
+    timeout-minutes: 40
 
     steps:
       - name: Checkout this repository
@@ -36,35 +36,81 @@ jobs:
         run: |
           cargo build --release --locked --manifest-path clients/Cargo.toml -p freefall-windows
 
-      - name: Package Freefall MCP
+      - name: Package complete Freefall MCP
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
+
           $root = "$env:GITHUB_WORKSPACE\source"
           $out = "$env:GITHUB_WORKSPACE\bundle"
 
           New-Item -ItemType Directory -Force -Path "$out\bin" | Out-Null
-          New-Item -ItemType Directory -Force -Path "$out\python\freefall\mcp" | Out-Null
-          New-Item -ItemType Directory -Force -Path "$out\python\freefall\server" | Out-Null
+          New-Item -ItemType Directory -Force -Path "$out\python" | Out-Null
 
-          Copy-Item "$root\clients\target\release\freefall-windows.exe" "$out\bin\"
-          Copy-Item "$root\src\freefall\elements.py" "$out\python\freefall\"
-          Copy-Item "$root\src\freefall\mcp\__init__.py" "$out\python\freefall\mcp\"
-          Copy-Item "$root\src\freefall\server\session.py" "$out\python\freefall\server\"
+          # Copy the compiled Windows executable.
+          $exe = "$root\clients\target\release\freefall-windows.exe"
 
+          if (!(Test-Path $exe)) {
+            throw "Windows executable was not generated."
+          }
+
+          Copy-Item $exe "$out\bin\freefall-windows.exe" -Force
+
+          # Copy the COMPLETE Python brain from the exact same PR.
+          Copy-Item "$root\src\freefall" "$out\python\" -Recurse -Force
+
+          # Verify the complete package is present.
+          $session = "$out\python\freefall\server\session.py"
+          $loop = "$out\python\freefall\brain\loop.py"
+          $mcp = "$out\python\freefall\mcp\__init__.py"
+
+          foreach ($file in @($session, $loop, $mcp)) {
+            if (!(Test-Path $file)) {
+              throw "Missing Python module: $file"
+            }
+          }
+
+          # Verify that session.py and brain.loop.py have compatible symbols.
+          $sessionCode = Get-Content $session -Raw
+          $loopCode = Get-Content $loop -Raw
+
+          if ($sessionCode -match "REFUSED_STUCK" -and $loopCode -notmatch "REFUSED_STUCK") {
+            throw "Incompatible Python brain modules: REFUSED_STUCK is missing."
+          }
+
+          # Verify the compiled executable exposes the persistent-session flag.
+          $help = & "$out\bin\freefall-windows.exe" --help 2>&1 | Out-String
+
+          if ($help -notmatch "--stay SECONDS") {
+            throw "The compiled executable does not contain --stay SECONDS."
+          }
+
+          # Installation instructions.
           @"
-          Freefall MCP Windows preview build
-          Source: Freefall PR #1685
-          
-          Contains:
-          - Updated Windows client with --stay support
-          - Updated MCP observe implementation
-          - Updated element table handling
-          
-          This is an experimental build, not an official release.
+          Freefall Windows MCP experimental build
+
+          Source: walidboulanouar/freefall PR #1685
+
+          Contents:
+          - bin/freefall-windows.exe
+          - python/freefall/ (complete Python brain)
+          - INSTALL.txt
+
+          IMPORTANT:
+          Install the complete python/freefall directory.
+          Do not mix Python modules from different Freefall versions.
+          Keep a backup of the existing installation.
+
+          Experimental build. Not an official Freefall release.
           "@ | Set-Content "$out\INSTALL.txt"
 
-          Compress-Archive -Path "$out\*" -DestinationPath "$env:GITHUB_WORKSPACE\freefall-windows-mcp.zip" -Force
+          # Create the downloadable ZIP.
+          Compress-Archive `
+            -Path "$out\*" `
+            -DestinationPath "$env:GITHUB_WORKSPACE\freefall-windows-mcp.zip" `
+            -Force
+
+          Write-Host "Complete Freefall MCP package created successfully."
 
       - name: Upload compiled package
         uses: actions/upload-artifact@v7
