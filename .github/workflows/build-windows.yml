@@ -1,0 +1,75 @@
+name: Build Freefall Windows MCP
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 35
+
+    steps:
+      - name: Checkout this repository
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Checkout Freefall PR 1685
+        uses: actions/checkout@v7
+        with:
+          repository: walidboulanouar/freefall
+          ref: refs/pull/1685/head
+          path: source
+          persist-credentials: false
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31
+        with:
+          toolchain: stable
+
+      - name: Build Windows client
+        shell: pwsh
+        working-directory: source
+        run: |
+          cargo build --release --locked --manifest-path clients/Cargo.toml -p freefall-windows
+
+      - name: Package Freefall MCP
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $root = "$env:GITHUB_WORKSPACE\source"
+          $out = "$env:GITHUB_WORKSPACE\bundle"
+
+          New-Item -ItemType Directory -Force -Path "$out\bin" | Out-Null
+          New-Item -ItemType Directory -Force -Path "$out\python\freefall\mcp" | Out-Null
+          New-Item -ItemType Directory -Force -Path "$out\python\freefall\server" | Out-Null
+
+          Copy-Item "$root\clients\target\release\freefall-windows.exe" "$out\bin\"
+          Copy-Item "$root\src\freefall\elements.py" "$out\python\freefall\"
+          Copy-Item "$root\src\freefall\mcp\__init__.py" "$out\python\freefall\mcp\"
+          Copy-Item "$root\src\freefall\server\session.py" "$out\python\freefall\server\"
+
+          @"
+          Freefall MCP Windows preview build
+          Source: Freefall PR #1685
+          
+          Contains:
+          - Updated Windows client with --stay support
+          - Updated MCP observe implementation
+          - Updated element table handling
+          
+          This is an experimental build, not an official release.
+          "@ | Set-Content "$out\INSTALL.txt"
+
+          Compress-Archive -Path "$out\*" -DestinationPath "$env:GITHUB_WORKSPACE\freefall-windows-mcp.zip" -Force
+
+      - name: Upload compiled package
+        uses: actions/upload-artifact@v7
+        with:
+          name: freefall-windows-mcp
+          path: freefall-windows-mcp.zip
+          if-no-files-found: error
+          retention-days: 7
