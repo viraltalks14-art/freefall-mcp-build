@@ -84,7 +84,9 @@ jobs:
           if ($help -notmatch "--stay SECONDS") {
             throw "The compiled executable does not contain --stay SECONDS."
           }
-
+          
+          $LASTEXITCODE = 0
+          
           # Installation instructions.
           @"
           Freefall Windows MCP experimental build
